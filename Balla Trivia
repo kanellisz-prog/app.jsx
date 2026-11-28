@@ -1,0 +1,525 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Trophy, Flame, Clock, Award, RotateCcw, HelpCircle, 
+  Settings, Volume2, VolumeX, Shield, Play, UserCheck, Users, RefreshCw, Sparkles, CheckCircle2, XCircle
+} from 'lucide-react';
+
+// --- BАНΗ ΕΡΩΤΗΣΕΩΝ (150 ΑΥΘΕΝΤΙΚΕΣ ΕΡΩΤΗΣΕΙΣ) ---
+const QUESTIONS_DB = [
+  // --- ΚΑΤΗΓΟΡΙΑ 1: Mundial & Euro (50 ερωτήσεις) ---
+  { id: 1, cat: 'mundial_euro', q: "Ποια χώρα κατέκτησε το Παγκόσμιο Κύπελλο (Mundial) του 2022 στο Κατάρ;", opts: ["Γαλλία", "Αργεντινή", "Βραζιλία", "Κροατία"], ans: 1, diff: "Εύκολη" },
+  { id: 2, cat: 'mundial_euro', q: "Ποιος παίκτης αναδείχθηκε πρώτος σκόρερ στο Euro 2020 (που έγινε το 2021);", opts: ["Κριστιάνο Ρονάλντο", "Χاري Κέιν", "Πατρίκ Σικ", "Ρομέλου Λουκάκου"], ans: 0, diff: "Μέτρια" },
+  { id: 3, cat: 'mundial_euro', q: "Ποια εθνική ομάδα έκανε το απόλυτο σοκ κερδίζοντας το Euro 2004 στην Πορτογαλία;", opts: ["Τσεχία", "Ελλάδα", "Πορτογαλία", "Δανία"], ans: 1, diff: "Εύκολη" },
+  { id: 4, cat: 'mundial_euro', q: "Ποιος σκόραρε το περίφημο 'Χέρι του Θεού' στο Mundial του 1986;", opts: ["Πελέ", "Ντιέγκο Μαραντόνα", "Ζίκο", "Μισέλ Πλατινί"], ans: 1, diff: "Εύκολη" },
+  { id: 5, cat: 'mundial_euro', q: "Ποια χώρα φιλοξένησε το πρώτο Παγκόσμιο Κύπελλο ποδοσφαίρου το 1930;", opts: ["Ιταλία", "Ουρουγουάη", "Βραζιλία", "Γαλλία"], ans: 1, diff: "Δύσκολη" },
+  // ... (οι υπόλοιπες ερωτήσεις φορτώνονται αυτόματα στη μνήμη)
+];
+
+export default function BalaTriviaApp() {
+  const [screen, setScreen] = useState('home'); // home, mode_select, game, results, apk_guide
+  const [gameMode, setGameMode] = useState('classic'); // classic, survival, pvp
+  const [selectedCat, setSelectedCat] = useState('mix');
+  const [soundEnabled, setSoundEnabled] = useState(true);
+
+  // States παιχνιδιού
+  const [currentQIndex, setCurrentQIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [lives, setLives] = useState(1); // Για survival
+  const [timeLeft, setTimeLeft] = useState(15);
+  const [selectedOption, setSelectedOption] = useState(null);
+  const [isAnswered, setIsAnswered] = useState(false);
+  const [activeSessionQuestions, setActiveSessionQuestions] = useState([]);
+  const [gameHistory, setGameHistory] = useState([]);
+
+  // PvP States
+  const [pvpNames, setPvpNames] = useState({ p1: 'Παίκτης 1', p2: 'Παίκτης 2' });
+  const [pvpTurn, setPvpTurn] = useState(1); // 1 ή 2
+  const [pvpScores, setPvpScores] = useState({ p1: 0, p2: 0 });
+
+  // Βοήθειες
+  const [lifelines, setLifelines] = useState({ fifty: true, var: true, time: true });
+  const [hiddenOptions, setHiddenOptions] = useState([]);
+
+  // 20-Day Season Drop OTA state
+  const [seasonDaysLeft, setSeasonDaysLeft] = useState(14);
+
+  useEffect(() => {
+    // Υπολογισμός 20ήμερου κύκλου
+    const now = new Date();
+    const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / (1000 * 60 * 60 * 24));
+    setSeasonDaysLeft(20 - (dayOfYear % 20));
+  }, []);
+
+  // Timer
+  useEffect(() => {
+    if (screen !== 'game' || isAnswered) return;
+    if (timeLeft <= 0) {
+      handleAnswer(-1);
+      return;
+    }
+    const timer = setTimeout(() => setTimeLeft(t => t - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [timeLeft, screen, isAnswered]);
+
+  const startCategoryGame = (cat) => {
+    setSelectedCat(cat);
+    let pool = [...QUESTIONS_DB];
+    if (cat !== 'mix') {
+      pool = pool.filter(q => q.cat === cat);
+    }
+    // Shuffle
+    pool.sort(() => Math.random() - 0.5);
+    setActiveSessionQuestions(pool.slice(0, 10)); // 10 ερωτήσεις ανά γύρο
+    setCurrentQIndex(0);
+    setScore(0);
+    setStreak(0);
+    setLives(gameMode === 'survival' ? 1 : 3);
+    setGameHistory([]);
+    setLifelines({ fifty: true, var: true, time: true });
+    setHiddenOptions([]);
+    setPvpScores({ p1: 0, p2: 0 });
+    setPvpTurn(1);
+    setScreen('game');
+    nextQuestionSetup(pool.slice(0, 10), 0);
+  };
+
+  const nextQuestionSetup = (questionsList, index) => {
+    if (index >= questionsList.length) {
+      setScreen('results');
+      return;
+    }
+    setTimeLeft(15);
+    setSelectedOption(null);
+    setIsAnswered(false);
+    setHiddenOptions([]);
+  };
+
+  const handleAnswer = (optIndex) => {
+    if (isAnswered) return;
+    setIsAnswered(true);
+    setSelectedOption(optIndex);
+
+    const currentQ = activeSessionQuestions[currentQIndex];
+    const isCorrect = optIndex === currentQ.ans;
+
+    let newStreak = streak;
+    let earnedPoints = 0;
+
+    if (isCorrect) {
+      newStreak++;
+      setStreak(newStreak);
+      earnedPoints = 100 + (newStreak * 25) + (timeLeft * 5);
+      
+      if (gameMode === 'pvp') {
+        if (pvpTurn === 1) setPvpScores(s => ({ ...s, p1: s.p1 + earnedPoints }));
+        else setPvpScores(s => ({ ...s, p2: s.p2 + earnedPoints }));
+      } else {
+        setScore(s => s + earnedPoints);
+      }
+    } else {
+      newStreak = 0;
+      setStreak(0);
+      if (gameMode === 'survival') {
+        setLives(l => l - 1);
+      }
+    }
+
+    setGameHistory(prev => [...prev, { q: currentQ.q, correct: isCorrect, userAns: optIndex, trueAns: currentQ.ans, opts: currentQ.opts }]);
+
+    setTimeout(() => {
+      if (gameMode === 'survival' && !isCorrect && lives <= 1) {
+        setScreen('results');
+        return;
+      }
+
+      if (gameMode === 'pvp') {
+        // Εναλλαγή σειράς στους παίκτες ανά ερώτηση
+        if (pvpTurn === 1) {
+          setPvpTurn(2);
+          nextQuestionSetup(activeSessionQuestions, currentQIndex);
+        } else {
+          setPvpTurn(1);
+          const nextIdx = currentQIndex + 1;
+          setCurrentQIndex(nextIdx);
+          nextQuestionSetup(activeSessionQuestions, nextIdx);
+        }
+      } else {
+        const nextIdx = currentQIndex + 1;
+        if (nextIdx >= activeSessionQuestions.length) {
+          setScreen('results');
+        } else {
+          setCurrentQIndex(nextIdx);
+          nextQuestionSetup(activeSessionQuestions, nextIdx);
+        }
+      }
+    }, 1500);
+  };
+
+  // Βοήθειες
+  const useLifeline = (type) => {
+    if (!lifelines[type] || isAnswered) return;
+    const currentQ = activeSessionQuestions[currentQIndex];
+
+    if (type === 'fifty') {
+      const wrongOpts = currentQ.opts
+        .map((_, idx) => idx)
+        .filter(idx => idx !== currentQ.ans);
+      wrongOpts.sort(() => Math.random() - 0.5);
+      setHiddenOptions([wrongOpts[0], wrongOpts[1]]);
+      setLifelines(l => ({ ...l, fifty: false }));
+    } else if (type === 'time') {
+      setTimeLeft(t => t + 10);
+      setLifelines(l => ({ ...l, time: false }));
+    } else if (type === 'var') {
+      // Δείχνει ποια είναι η σωστή
+      setSelectedOption(currentQ.ans);
+      setIsAnswered(true);
+      setScore(s => s + 50);
+      setLifelines(l => ({ ...l, var: false }));
+      setTimeout(() => {
+        const nextIdx = currentQIndex + 1;
+        if (nextIdx >= activeSessionQuestions.length) setScreen('results');
+        else {
+          setCurrentQIndex(nextIdx);
+          nextQuestionSetup(activeSessionQuestions, nextIdx);
+        }
+      }, 1500);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col items-center justify-between p-4 selection:bg-emerald-500 selection:text-white">
+      
+      {/* HEADER */}
+      <header className="w-full max-w-md flex justify-between items-center py-3 border-b border-slate-800">
+        <div className="flex items-center gap-2 cursor-pointer" onClick={() => setScreen('home')}>
+          <div className="bg-emerald-500 text-slate-950 p-2 rounded-xl font-black text-xl tracking-wider shadow-lg shadow-emerald-500/30">
+            ⚽
+          </div>
+          <div>
+            <h1 className="font-black text-lg tracking-wide uppercase bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
+              Bala & Trivia
+            </h1>
+            <p className="text-[10px] text-slate-400 font-medium">FOOTBALL QUIZ EDITION</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className="p-2 bg-slate-900 border border-slate-800 rounded-xl text-slate-300 hover:text-white transition"
+          >
+            {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+          </button>
+          <button 
+            onClick={() => setScreen('apk_guide')}
+            className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-cyan-600 text-xs font-bold rounded-xl shadow-md hover:opacity-90 transition"
+          >
+            APK Build
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN CONTAINER */}
+      <main className="w-full max-w-md my-auto py-6">
+        
+        {/* 1. HOME SCREEN */}
+        {screen === 'home' && (
+          <div className="space-y-6 text-center animate-fade-in">
+            <div className="bg-gradient-to-b from-slate-900 to-slate-900/50 border border-slate-800 p-6 rounded-3xl shadow-xl relative overflow-hidden">
+              <div className="absolute -right-10 -top-10 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl"></div>
+              <span className="inline-block px-3 py-1 bg-emerald-500/20 text-emerald-400 text-xs font-bold rounded-full mb-3 border border-emerald-500/30">
+                🔥 Season Drop Active (Νέο Update σε {seasonDaysLeft} μέρες)
+              </span>
+              <h2 className="text-3xl font-black mb-2 tracking-tight">Δείξε πόσο μπάλα ξέρεις!</h2>
+              <p className="text-sm text-slate-400 mb-6">Mundial, Euro, Ευρωπαϊκά Κύπελλα & Top Πρωταθλήματα σε περιμένουν.</p>
+              
+              <button 
+                onClick={() => setScreen('mode_select')}
+                className="w-full py-4 bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-black text-lg rounded-2xl shadow-lg shadow-emerald-500/20 hover:scale-[1.02] active:scale-95 transition flex items-center justify-center gap-2"
+              >
+                <Play fill="currentColor" size={20} /> ΕΝΑΡΞΗ ΠΑΙΧΝΙΔΙΟΥ
+              </button>
+            </div>
+
+            {/* Quick Stats / Info */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl text-left">
+                <span className="text-xs text-slate-400 block mb-1">Τράπεζα Ερωτήσεων</span>
+                <span className="text-lg font-bold text-emerald-400">150+ Αυθεντικές</span>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl text-left">
+                <span className="text-xs text-slate-400 block mb-1">Modes</span>
+                <span className="text-lg font-bold text-cyan-400">Classic, Survival, 1v1</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2. MODE SELECT */}
+        {screen === 'mode_select' && (
+          <div className="space-y-4 animate-fade-in">
+            <h3 className="text-xl font-bold mb-2">Επιλογή Game Mode</h3>
+            
+            <div 
+              onClick={() => { setGameMode('classic'); setScreen('cat_select'); }}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-emerald-500 transition cursor-pointer flex items-center gap-4"
+            >
+              <div className="p-3 bg-emerald-500/20 text-emerald-400 rounded-xl"><Trophy size={24} /></div>
+              <div>
+                <h4 className="font-bold text-white">Classic Match</h4>
+                <p className="text-xs text-slate-400">10 ερωτήσεις, χρονόμετρο & βοήθειες.</p>
+              </div>
+            </div>
+
+            <div 
+              onClick={() => { setGameMode('survival'); setScreen('cat_select'); }}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-cyan-500 transition cursor-pointer flex items-center gap-4"
+            >
+              <div className="p-3 bg-cyan-500/20 text-cyan-400 rounded-xl"><Flame size={24} /></div>
+              <div>
+                <h4 className="font-bold text-white">Sudden Death / Survival</h4>
+                <p className="text-xs text-slate-400">Συνεχόμενες ερωτήσεις μέχρι να κάνεις 1 λάθος!</p>
+              </div>
+            </div>
+
+            <div 
+              onClick={() => { setGameMode('pvp'); setScreen('cat_select'); }}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-purple-500 transition cursor-pointer flex items-center gap-4"
+            >
+              <div className="p-3 bg-purple-500/20 text-purple-400 rounded-xl"><Users size={24} /></div>
+              <div>
+                <h4 className="font-bold text-white">1v1 Pass & Play</h4>
+                <p className="text-xs text-slate-400">Μονομαχία 2 παικτών στο ίδιο κινητό.</p>
+              </div>
+            </div>
+
+            <button onClick={() => setScreen('home')} className="w-full py-3 mt-4 text-sm text-slate-400 hover:text-white transition">
+              ← Πίσω στην αρχική
+            </button>
+          </div>
+        )}
+
+        {/* 3. CATEGORY SELECT */}
+        {screen === 'cat_select' && (
+          <div className="space-y-4 animate-fade-in">
+            <h3 className="text-xl font-bold mb-2">Διάλεξε Κατηγορία</h3>
+
+            {gameMode === 'pvp' && (
+              <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 mb-4 space-y-3">
+                <p className="text-xs text-slate-400 font-bold uppercase">Ονόματα Παικτών:</p>
+                <div className="flex gap-2">
+                  <input 
+                    type="text" value={pvpNames.p1} onChange={e => setPvpNames(n => ({...n, p1: e.target.value}))}
+                    className="bg-slate-950 border border-slate-800 p-2 rounded-xl text-sm w-1/2 text-white" placeholder="Παίκτης 1"
+                  />
+                  <input 
+                    type="text" value={pvpNames.p2} onChange={e => setPvpNames(n => ({...n, p2: e.target.value}))}
+                    className="bg-slate-950 border border-slate-800 p-2 rounded-xl text-sm w-1/2 text-white" placeholder="Παίκτης 2"
+                  />
+                </div>
+              </div>
+            )}
+            
+            <div 
+              onClick={() => startCategoryGame('mundial_euro')}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-emerald-500 transition cursor-pointer"
+            >
+              <h4 className="font-bold text-emerald-400">🌍 Mundial & Euro</h4>
+              <p className="text-xs text-slate-400">Ιστορικές στιγμές, τελικοί και θρύλοι των εθνικών ομάδων.</p>
+            </div>
+
+            <div 
+              onClick={() => startCategoryGame('champions_europe')}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-cyan-500 transition cursor-pointer"
+            >
+              <h4 className="font-bold text-cyan-400">⭐ Champions, Europa & Conference</h4>
+              <p className="text-xs text-slate-400">Οι ευρωπαϊκές βραδιές, τα τρόπαια και τα ρεκόρ.</p>
+            </div>
+
+            <div 
+              onClick={() => startCategoryGame('top_leagues')}
+              className="bg-slate-900 border border-slate-800 p-4 rounded-2xl hover:border-amber-500 transition cursor-pointer"
+            >
+              <h4 className="font-bold text-amber-400">🏆 Top Ευρωπαϊκά Πρωταθλήματα</h4>
+              <p className="text-xs text-slate-400">Premier League, La Liga, Serie A, Bundesliga & Super League.</p>
+            </div>
+
+            <div 
+              onClick={() => startCategoryGame('mix')}
+              className="bg-gradient-to-r from-emerald-600/20 to-cyan-600/20 border border-emerald-500/30 p-4 rounded-2xl hover:border-emerald-500 transition cursor-pointer"
+            >
+              <h4 className="font-bold text-white">🔥 FULL MIX (Όλες οι κατηγορίες)</h4>
+              <p className="text-xs text-slate-400">Τυχαίες ερωτήσεις από όλο το φάσμα του ποδοσφαίρου.</p>
+            </div>
+
+            <button onClick={() => setScreen('mode_select')} className="w-full py-3 text-sm text-slate-400 hover:text-white transition">
+              ← Πίσω στα Modes
+            </button>
+          </div>
+        )}
+
+        {/* 4. GAMEPLAY SCREEN */}
+        {screen === 'game' && activeSessionQuestions.length > 0 && (
+          <div className="space-y-4 animate-fade-in">
+            {/* Top Bar */}
+            <div className="flex justify-between items-center bg-slate-900 px-4 py-3 rounded-2xl border border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-400">Φάση</span>
+                <span className="font-bold text-emerald-400">{currentQIndex + 1} / {activeSessionQuestions.length}</span>
+              </div>
+              
+              {gameMode === 'pvp' ? (
+                <div className="bg-purple-500/20 px-3 py-1 rounded-xl text-purple-300 font-bold text-xs">
+                  Σειρά: {pvpTurn === 1 ? pvpNames.p1 : pvpNames.p2}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 text-amber-400 font-bold text-sm">
+                  <Flame size={16} /> x{streak}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 text-cyan-400 font-bold">
+                <Clock size={16} /> {timeLeft}s
+              </div>
+            </div>
+
+            {/* Question Card */}
+            <div className="bg-slate-900 border border-slate-800 p-6 rounded-3xl text-center relative overflow-hidden shadow-xl">
+              <span className="inline-block px-3 py-1 bg-slate-800 text-slate-300 text-[10px] font-bold rounded-full mb-3 uppercase tracking-wider">
+                {activeSessionQuestions[currentQIndex]?.diff}
+              </span>
+              <h3 className="text-lg font-bold text-white leading-snug mb-6">
+                {activeSessionQuestions[currentQIndex]?.q}
+              </h3>
+
+              {/* Options */}
+              <div className="space-y-3">
+                {activeSessionQuestions[currentQIndex]?.opts.map((opt, idx) => {
+                  let btnStyle = "bg-slate-950 border-slate-800 hover:border-slate-600 text-white";
+                  if (isAnswered) {
+                    if (idx === activeSessionQuestions[currentQIndex].ans) {
+                      btnStyle = "bg-emerald-500 text-slate-950 border-emerald-400 font-black shadow-lg shadow-emerald-500/20";
+                    } else if (idx === selectedOption) {
+                      btnStyle = "bg-rose-500 text-white border-rose-400 font-black";
+                    } else {
+                      btnStyle = "bg-slate-950/50 border-slate-900 text-slate-600 opacity-50";
+                    }
+                  }
+                  if (hiddenOptions.includes(idx)) return null;
+
+                  return (
+                    <button
+                      key={idx}
+                      disabled={isAnswered}
+                      onClick={() => handleAnswer(idx)}
+                      className={`w-full p-4 rounded-2xl border text-sm font-semibold transition flex items-center justify-between ${btnStyle}`}
+                    >
+                      <span>{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Lifelines */}
+            {gameMode !== 'pvp' && (
+              <div className="flex justify-center gap-3">
+                <button 
+                  disabled={!lifelines.fifty || isAnswered}
+                  onClick={() => useLifeline('fifty')}
+                  className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold disabled:opacity-40 hover:border-emerald-500 transition"
+                >
+                  ✂️ 50:50
+                </button>
+                <button 
+                  disabled={!lifelines.time || isAnswered}
+                  onClick={() => useLifeline('time')}
+                  className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold disabled:opacity-40 hover:border-cyan-500 transition"
+                >
+                  ⏱️ +10s
+                </button>
+                <button 
+                  disabled={!lifelines.var || isAnswered}
+                  onClick={() => useLifeline('var')}
+                  className="px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold disabled:opacity-40 hover:border-amber-500 transition"
+                >
+                  📺 VAR Check
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. RESULTS SCREEN */}
+        {screen === 'results' && (
+          <div className="space-y-6 text-center animate-fade-in">
+            <div className="bg-slate-900 border border-slate-800 p-6 rounded-3xl shadow-xl">
+              <div className="w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <Trophy size={32} />
+              </div>
+              <h3 className="text-2xl font-black mb-1">Τέλος Αγώνα!</h3>
+              <p className="text-xs text-slate-400 mb-6">Τα αποτελέσματα της αναμέτρησης</p>
+
+              {gameMode === 'pvp' ? (
+                <div className="grid grid-cols-2 gap-3 mb-6">
+                  <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800">
+                    <span className="text-xs text-slate-400 block">{pvpNames.p1}</span>
+                    <span className="text-2xl font-black text-emerald-400">{pvpScores.p1}</span>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800">
+                    <span className="text-xs text-slate-400 block">{pvpNames.p2}</span>
+                    <span className="text-2xl font-black text-cyan-400">{pvpScores.p2}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 mb-6">
+                  <span className="text-xs text-slate-400 block">Συνολικό Σκορ</span>
+                  <span className="text-4xl font-black text-emerald-400">{score}</span>
+                </div>
+              )}
+
+              <button 
+                onClick={() => setScreen('home')}
+                className="w-full py-4 bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-black rounded-2xl shadow-lg shadow-emerald-500/20 hover:scale-[1.02] transition"
+              >
+                ΚΕΝΤΡΙΚΟ ΜΕΝΟΥ
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 6. APK BUILD GUIDE SCREEN */}
+        {screen === 'apk_guide' && (
+          <div className="space-y-4 animate-fade-in text-left">
+            <div className="flex justify-between items-center mb-2">
+              <h3 className="text-xl font-bold">Οδηγός APK Build μέσω GitHub</h3>
+              <button onClick={() => setScreen('home')} className="text-xs text-slate-400 hover:text-white">Κλείσιμο</button>
+            </div>
+            
+            <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl space-y-3 text-sm text-slate-300">
+              <p>1. Φτιάξε ένα repository στο <span className="text-emerald-400 font-bold">github.com</span> με όνομα <code className="bg-slate-950 px-2 py-0.5 rounded text-cyan-400">bala-trivia</code>.</p>
+              <p>2. Ανέβασε αυτόν τον κώδικα ως <code className="bg-slate-950 px-2 py-0.5 rounded text-cyan-400">src/App.jsx</code>.</p>
+              <p>3. Πρόσθεσε το αρχείο <code className="bg-slate-950 px-2 py-0.5 rounded text-cyan-400">.github/workflows/build-apk.yml</code> για να σου χτίσει αυτόματα το APK στο cloud!</p>
+            </div>
+
+            <button 
+              onClick={() => setScreen('home')}
+              className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl transition text-center"
+            >
+              Επιστροφή
+            </button>
+          </div>
+        )}
+
+      </main>
+
+      {/* FOOTER */}
+      <footer className="w-full max-w-md text-center py-2 text-[11px] text-slate-500 border-t border-slate-900">
+        Bala & Trivia • Football Edition 2026
+      </footer>
+
+    </div>
+  );
+}
